@@ -1,0 +1,173 @@
+ОПИСАНИЕ REST API СЕРВИСА ПОИСКА И БРОНИРОВАНИЯ НОМЕРОВ В СЕТИ ОТЕЛЕЙ
+========================================================================
+
+Базовый адрес: http://localhost:8080
+Версия: v1. Формат: JSON (application/json; charset=utf-8). Аутентификации нет.
+
+1. ОБЩИЕ ПРАВИЛА
+------------------------------------------------------------------------
+
+Коды ответов:
+  200 - чтение или изменение
+  201 - создание (в теле созданная строка)
+  204 - удаление (тела нет)
+  400 - неверный формат, не прошёл валидацию, нарушены ограничения БД
+  404 - строки с переданным идентификатором нет
+  409 - конфликт уникальности (номер уже занят на эти даты, дубль ключа)
+  500 - любая другая ошибка
+
+Формат ошибки: {"error": "текст на русском"}
+  {"error": "запись не найдена"}
+  {"error": "поле stars должно быть в диапазоне 1..5"}
+  {"error": "нет тарифа на 2026-12-20 для типа номера 2"}
+
+PATCH/PUT содержат только изменяемые поля; отсутствующие поля не меняются,
+пустое тело даёт 400. PATCH и PUT обрабатываются одинаково.
+Даты - строкой YYYY-MM-DD, метки времени - RFC 3339, деньги - числом.
+
+2. СЛУЖЕБНЫЙ РУТ
+------------------------------------------------------------------------
+
+GET /health -> {"status": "ok"}
+
+3. CRUD ПО СУЩНОСТЯМ
+------------------------------------------------------------------------
+
+GET    /api/v1/<collection>       -> [ {...} ]
+POST   /api/v1/<collection>       -> {...}          201
+GET    /api/v1/<collection>/{id}  -> {...}          200 | 404
+PATCH  /api/v1/<collection>/{id}  -> {...}          200 | 400 | 404
+PUT    /api/v1/<collection>/{id}  -> {...}          200 | 400 | 404
+DELETE /api/v1/<collection>/{id}  -> 204            404
+
+3.1. /api/v1/hotel-chains - сети отелей: id, name, website
+     {"name": "Astoria Hotels", "website": "https://astoria.example.com"}
+
+3.2. /api/v1/countries - страны: id, name, iso_code (2 заглавные латинские буквы)
+     {"name": "Россия", "iso_code": "RU"}
+
+3.3. /api/v1/cities - города: id, country_id, name
+     {"country_id": 1, "name": "Москва"}
+
+3.4. /api/v1/hotels - отели:
+     id, chain_id, city_id, name, street_line, postal_code, stars,
+     description, rating, reviews_count, created_at
+     rating и reviews_count вычисляются по отзывам триггером БД и в запросе
+     не передаются.
+     {"chain_id": 1, "city_id": 1, "name": "Астория Москва",
+      "street_line": "ул. Тверская, 12", "postal_code": "125009", "stars": 5,
+      "description": "Пятизвёздочный отель в центре Москвы"}
+
+3.5. /api/v1/amenities - удобства: id, name, category
+     {"name": "Бесплатный Wi-Fi", "category": "интернет"}
+
+3.6. /api/v1/room-types - типы номеров: id, code, name, capacity, beds,
+     area_sqm, description
+     {"code": "std_double", "name": "Стандарт двухместный", "capacity": 2,
+      "beds": 1, "area_sqm": 20.0, "description": "Двуспальная кровать"}
+
+3.7. /api/v1/rooms - номера: id, hotel_id, room_type_id, number, floor, is_active
+     {"hotel_id": 1, "room_type_id": 2, "number": "201", "floor": 2, "is_active": true}
+
+3.8. /api/v1/guests - гости: id, email, first_name, last_name, phone, created_at
+     {"email": "ivan.petrov@example.com", "first_name": "Иван",
+      "last_name": "Петров", "phone": "+79990001122"}
+
+3.9. /api/v1/reviews - отзывы: id, hotel_id, guest_id, booking_id, rating,
+     comment, created_at (booking_id необязателен, rating 1..5)
+     {"hotel_id": 1, "guest_id": 1, "booking_id": null, "rating": 5,
+      "comment": "Отличный сервис и завтраки"}
+
+3.10. /api/v1/room-rates - тарифы (составной ключ hotel_id, room_type_id, rate_date)
+
+     POST   /api/v1/room-rates                                  -> 201
+     GET    /api/v1/room-rates/{hotel_id}/{room_type_id}/{date}  -> 200 | 404
+     PATCH  /api/v1/room-rates/{hotel_id}/{room_type_id}/{date}  -> 200 | 400 | 404
+     PUT    /api/v1/room-rates/{hotel_id}/{room_type_id}/{date}  -> 200 | 400 | 404
+     DELETE /api/v1/room-rates/{hotel_id}/{room_type_id}/{date}  -> 204 | 404
+
+     {"hotel_id": 1, "room_type_id": 2, "rate_date": "2026-12-20",
+      "price": 6500.00, "currency": "RUB"}
+     Частично меняются только price и currency. На (отель, тип номера, дата)
+     приходится ровно одна цена - это и есть ключ таблицы.
+
+3.11. /api/v1/hotels/{hotel_id}/amenities - связь M:N
+
+     GET    /api/v1/hotels/{hotel_id}/amenities               -> [Amenity]
+     POST   /api/v1/hotels/{hotel_id}/amenities               -> 201
+     DELETE /api/v1/hotels/{hotel_id}/amenities/{amenity_id}  -> 204 | 404
+
+     {"amenity_id": 3}
+
+3.12. /api/v1/bookings - брони
+
+     GET    /api/v1/bookings       -> [Booking]         (список, без номеров)
+     POST   /api/v1/bookings       -> BookingDetails    201
+     GET    /api/v1/bookings/{id}  -> BookingDetails    200 | 404
+     PATCH  /api/v1/bookings/{id}  -> BookingDetails    200 | 400 | 404
+     PUT    /api/v1/bookings/{id}  -> BookingDetails    200 | 400 | 404
+     DELETE /api/v1/bookings/{id}  -> 204               404
+
+     Создание:
+     {"guest_id": 1, "hotel_id": 1, "check_in": "2026-12-20",
+      "check_out": "2026-12-23", "room_ids": [5, 6]}
+
+     Правила: room_ids непустой список уникальных номеров этого отеля и
+     активных; check_out строго позже check_in; на каждую ночь должен быть
+     тариф, иначе 400; стоимость фиксируется на момент брони; если номер уже
+     занят на любую из ночей - 409 и бронь не создаётся.
+
+     Ответ:
+     {"id": 1, "guest_id": 1, "hotel_id": 1, "check_in": "2026-12-20",
+      "check_out": "2026-12-23", "status": "confirmed", "total_price": 19500.00,
+      "currency": "RUB", "created_at": "2026-12-08T10:15:00Z", "cancelled_at": null,
+      "rooms": [{"id": 1, "room_id": 5, "room_number": "201", "room_type_id": 2,
+                 "room_type": "Стандарт двухместный", "price": 19500.00}]}
+
+     Отмена (идемпотентна, освобождает занятые ночи):
+     {"status": "cancelled"}
+
+     Смена гостя: {"guest_id": 2}
+     Даты и состав номеров через PATCH не меняются - они связаны с календарём
+     занятости: для других дат нужно отменить бронь и создать новую.
+
+4. СПРОЕКТИРОВАННЫЕ, НО НЕ РЕАЛИЗОВАННЫЕ РУТЫ
+------------------------------------------------------------------------
+
+По условию ДЗ не-CRUD руты реализовывать не требуется, они только описаны.
+
+GET /api/v1/hotels/search?name=&city_id=&rating_from=&check_in=&check_out=&sort=price_asc
+    -> [{"hotel": {...}, "min_price": 0, "available_rooms": 0}]
+
+GET /api/v1/hotels/{id}/card
+    -> {"hotel": {...}, "amenities": [...], "room_types": [...]}
+
+GET /api/v1/hotels/{id}/availability?date=YYYY-MM-DD
+GET /api/v1/hotels/{id}/availability?check_in=&check_out=
+    -> [{"room_type_id": 0, "room_type": "", "free_rooms": 0, "price": 0,
+         "currency": "RUB"}]
+
+GET /api/v1/rooms/search?room_type_id=&date=YYYY-MM-DD&city_id=
+    -> [{"hotel_id": 0, "hotel": "", "city": "", "free_rooms": 0, "price": 0}]
+
+GET /api/v1/guests/{id}/bookings?status=
+    -> [BookingDetails]
+
+POST /api/v1/auth/register, POST /api/v1/auth/login -> {"token": ""}
+    (сейчас гости создаются через CRUD /api/v1/guests)
+
+5. ПРИМЕРЫ
+------------------------------------------------------------------------
+
+curl http://localhost:8080/health
+curl http://localhost:8080/api/v1/hotels
+curl http://localhost:8080/api/v1/hotels/1
+curl http://localhost:8080/api/v1/room-rates/1/2/2026-12-20
+
+curl -X POST http://localhost:8080/api/v1/bookings -H "Content-Type: application/json" \
+  -d '{"guest_id":1,"hotel_id":1,"check_in":"2026-12-20","check_out":"2026-12-22","room_ids":[5]}'
+
+curl -X PATCH http://localhost:8080/api/v1/bookings/1 -H "Content-Type: application/json" \
+  -d '{"status":"cancelled"}'
+
+curl -X DELETE http://localhost:8080/api/v1/bookings/1
