@@ -1,0 +1,21 @@
+# Бинарники и артефакты сборки
+bin/
+build/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Локальная конфигурация с паролями
+.env
+.env.local
+
+# Данные IDE
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Логи
+*.log
